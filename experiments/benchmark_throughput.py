@@ -83,7 +83,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument(
         "--out",
         type=Path,
-        default=Path(__file__).resolve().parents[1] / "experiments" / "throughput.json",
+        default=Path(__file__).resolve().parents[1] / "results" / "synthetic" / "throughput.json",
     )
     parser.add_argument("--n-rollouts", type=int, default=256)
     parser.add_argument("--horizon", type=int, default=60)

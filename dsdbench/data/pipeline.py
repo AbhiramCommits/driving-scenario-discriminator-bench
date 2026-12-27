@@ -155,6 +155,7 @@ def run_pipeline(
     knob_ranges: dict[str, tuple[float, float] | list[float]] | None = None,
     knob_fixed: dict[str, float | int] | None = None,
     simulator: str = "fitted",
+    smooth_real: bool = False,
 ) -> dict[str, Any]:
     """Run the full pipeline and return a build summary dict.
 
@@ -162,7 +163,8 @@ def run_pipeline(
     benchmark sweeps (see ``dsdbench.data.sim_generator.sample_config``).
     ``simulator`` applies to nuScenes only: "fitted" uses the best constant
     acceleration, "constant_speed" uses none, and "replay" is the control that
-    copies the real speeds.
+    copies the real speeds. ``smooth_real`` also puts the real side through
+    that replay, so hand-drawn label jitter cannot give a simulator away.
     """
     if simulator not in ("fitted", "constant_speed", "replay"):
         raise ValueError(f"unknown simulator {simulator!r}")
@@ -196,6 +198,10 @@ def run_pipeline(
             fit_accel=simulator == "fitted",
             timing=timing,
         )
+    if smooth_real:
+        if synthetic_fallback:
+            raise ValueError("smooth_real applies to nuScenes only")
+        real_segments = [r.segment for r in generate_replay(real_segments)]
     if synthetic_fallback:
         # The simulator output is exact ground truth; record it with the same
         # sensor model as the real side.
@@ -261,6 +267,7 @@ def run_pipeline(
             "knob_ranges": {k: list(v) for k, v in ranges_override.items()} or None,
             "knob_fixed": knob_fixed,
             "simulator": simulator,
+            "smooth_real": smooth_real,
         },
     }
     (out / "manifest.json").write_text(json.dumps(manifest, indent=2, sort_keys=True))

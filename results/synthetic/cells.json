@@ -1,0 +1,434 @@
+{
+  "noise_high_lat_0_bias_0": {
+    "ingest_stats": {
+      "n_instances": 64,
+      "n_runs": 64,
+      "n_scenes": 16,
+      "n_segments": 192,
+      "skipped_short_track": 0
+    },
+    "maneuver_counts": {
+      "cut_in": 56,
+      "lane_keep": 221,
+      "merge": 79,
+      "unprotected_left": 28
+    },
+    "rollout_timing": {
+      "rollouts": 192.0,
+      "seconds": 0.011088212000004205
+    },
+    "split_counts": {
+      "test": 72,
+      "train": 288,
+      "val": 24
+    }
+  },
+  "noise_high_lat_0_bias_0.2": {
+    "ingest_stats": {
+      "n_instances": 64,
+      "n_runs": 64,
+      "n_scenes": 16,
+      "n_segments": 192,
+      "skipped_short_track": 0
+    },
+    "maneuver_counts": {
+      "cut_in": 54,
+      "lane_keep": 223,
+      "merge": 79,
+      "unprotected_left": 28
+    },
+    "rollout_timing": {
+      "rollouts": 192.0,
+      "seconds": 0.010962430999995831
+    },
+    "split_counts": {
+      "test": 72,
+      "train": 288,
+      "val": 24
+    }
+  },
+  "noise_high_lat_2_bias_0": {
+    "ingest_stats": {
+      "n_instances": 64,
+      "n_runs": 64,
+      "n_scenes": 16,
+      "n_segments": 192,
+      "skipped_short_track": 0
+    },
+    "maneuver_counts": {
+      "cut_in": 59,
+      "lane_keep": 216,
+      "merge": 80,
+      "unprotected_left": 29
+    },
+    "rollout_timing": {
+      "rollouts": 192.0,
+      "seconds": 0.010797705000015867
+    },
+    "split_counts": {
+      "test": 72,
+      "train": 288,
+      "val": 24
+    }
+  },
+  "noise_high_lat_2_bias_0.2": {
+    "ingest_stats": {
+      "n_instances": 64,
+      "n_runs": 64,
+      "n_scenes": 16,
+      "n_segments": 192,
+      "skipped_short_track": 0
+    },
+    "maneuver_counts": {
+      "cut_in": 58,
+      "lane_keep": 215,
+      "merge": 81,
+      "unprotected_left": 30
+    },
+    "rollout_timing": {
+      "rollouts": 192.0,
+      "seconds": 0.010862691999989238
+    },
+    "split_counts": {
+      "test": 72,
+      "train": 288,
+      "val": 24
+    }
+  },
+  "noise_high_lat_4_bias_0": {
+    "ingest_stats": {
+      "n_instances": 64,
+      "n_runs": 64,
+      "n_scenes": 16,
+      "n_segments": 192,
+      "skipped_short_track": 0
+    },
+    "maneuver_counts": {
+      "cut_in": 63,
+      "lane_keep": 199,
+      "merge": 92,
+      "unprotected_left": 30
+    },
+    "rollout_timing": {
+      "rollouts": 192.0,
+      "seconds": 0.016385079000031055
+    },
+    "split_counts": {
+      "test": 72,
+      "train": 288,
+      "val": 24
+    }
+  },
+  "noise_high_lat_4_bias_0.2": {
+    "ingest_stats": {
+      "n_instances": 64,
+      "n_runs": 64,
+      "n_scenes": 16,
+      "n_segments": 192,
+      "skipped_short_track": 0
+    },
+    "maneuver_counts": {
+      "cut_in": 62,
+      "lane_keep": 207,
+      "merge": 82,
+      "unprotected_left": 33
+    },
+    "rollout_timing": {
+      "rollouts": 192.0,
+      "seconds": 0.011191765000035048
+    },
+    "split_counts": {
+      "test": 72,
+      "train": 288,
+      "val": 24
+    }
+  },
+  "noise_low_lat_0_bias_0": {
+    "ingest_stats": {
+      "n_instances": 64,
+      "n_runs": 64,
+      "n_scenes": 16,
+      "n_segments": 192,
+      "skipped_short_track": 0
+    },
+    "maneuver_counts": {
+      "cut_in": 49,
+      "lane_keep": 240,
+      "merge": 67,
+      "unprotected_left": 28
+    },
+    "rollout_timing": {
+      "rollouts": 192.0,
+      "seconds": 0.011640821000000301
+    },
+    "split_counts": {
+      "test": 72,
+      "train": 288,
+      "val": 24
+    }
+  },
+  "noise_low_lat_0_bias_0.2": {
+    "ingest_stats": {
+      "n_instances": 64,
+      "n_runs": 64,
+      "n_scenes": 16,
+      "n_segments": 192,
+      "skipped_short_track": 0
+    },
+    "maneuver_counts": {
+      "cut_in": 45,
+      "lane_keep": 244,
+      "merge": 67,
+      "unprotected_left": 28
+    },
+    "rollout_timing": {
+      "rollouts": 192.0,
+      "seconds": 0.010647149999996941
+    },
+    "split_counts": {
+      "test": 72,
+      "train": 288,
+      "val": 24
+    }
+  },
+  "noise_low_lat_2_bias_0": {
+    "ingest_stats": {
+      "n_instances": 64,
+      "n_runs": 64,
+      "n_scenes": 16,
+      "n_segments": 192,
+      "skipped_short_track": 0
+    },
+    "maneuver_counts": {
+      "cut_in": 60,
+      "lane_keep": 228,
+      "merge": 66,
+      "unprotected_left": 30
+    },
+    "rollout_timing": {
+      "rollouts": 192.0,
+      "seconds": 0.010700086000014153
+    },
+    "split_counts": {
+      "test": 72,
+      "train": 288,
+      "val": 24
+    }
+  },
+  "noise_low_lat_2_bias_0.2": {
+    "ingest_stats": {
+      "n_instances": 64,
+      "n_runs": 64,
+      "n_scenes": 16,
+      "n_segments": 192,
+      "skipped_short_track": 0
+    },
+    "maneuver_counts": {
+      "cut_in": 59,
+      "lane_keep": 229,
+      "merge": 66,
+      "unprotected_left": 30
+    },
+    "rollout_timing": {
+      "rollouts": 192.0,
+      "seconds": 0.010738752000008844
+    },
+    "split_counts": {
+      "test": 72,
+      "train": 288,
+      "val": 24
+    }
+  },
+  "noise_low_lat_4_bias_0": {
+    "ingest_stats": {
+      "n_instances": 64,
+      "n_runs": 64,
+      "n_scenes": 16,
+      "n_segments": 192,
+      "skipped_short_track": 0
+    },
+    "maneuver_counts": {
+      "cut_in": 61,
+      "lane_keep": 222,
+      "merge": 70,
+      "unprotected_left": 31
+    },
+    "rollout_timing": {
+      "rollouts": 192.0,
+      "seconds": 0.010723372999990488
+    },
+    "split_counts": {
+      "test": 72,
+      "train": 288,
+      "val": 24
+    }
+  },
+  "noise_low_lat_4_bias_0.2": {
+    "ingest_stats": {
+      "n_instances": 64,
+      "n_runs": 64,
+      "n_scenes": 16,
+      "n_segments": 192,
+      "skipped_short_track": 0
+    },
+    "maneuver_counts": {
+      "cut_in": 62,
+      "lane_keep": 227,
+      "merge": 60,
+      "unprotected_left": 35
+    },
+    "rollout_timing": {
+      "rollouts": 192.0,
+      "seconds": 0.010784354999998413
+    },
+    "split_counts": {
+      "test": 72,
+      "train": 288,
+      "val": 24
+    }
+  },
+  "noise_mid_lat_0_bias_0": {
+    "ingest_stats": {
+      "n_instances": 64,
+      "n_runs": 64,
+      "n_scenes": 16,
+      "n_segments": 192,
+      "skipped_short_track": 0
+    },
+    "maneuver_counts": {
+      "cut_in": 51,
+      "lane_keep": 239,
+      "merge": 66,
+      "unprotected_left": 28
+    },
+    "rollout_timing": {
+      "rollouts": 192.0,
+      "seconds": 0.010833887000018194
+    },
+    "split_counts": {
+      "test": 72,
+      "train": 288,
+      "val": 24
+    }
+  },
+  "noise_mid_lat_0_bias_0.2": {
+    "ingest_stats": {
+      "n_instances": 64,
+      "n_runs": 64,
+      "n_scenes": 16,
+      "n_segments": 192,
+      "skipped_short_track": 0
+    },
+    "maneuver_counts": {
+      "cut_in": 47,
+      "lane_keep": 243,
+      "merge": 66,
+      "unprotected_left": 28
+    },
+    "rollout_timing": {
+      "rollouts": 192.0,
+      "seconds": 0.01102021799999875
+    },
+    "split_counts": {
+      "test": 72,
+      "train": 288,
+      "val": 24
+    }
+  },
+  "noise_mid_lat_2_bias_0": {
+    "ingest_stats": {
+      "n_instances": 64,
+      "n_runs": 64,
+      "n_scenes": 16,
+      "n_segments": 192,
+      "skipped_short_track": 0
+    },
+    "maneuver_counts": {
+      "cut_in": 59,
+      "lane_keep": 228,
+      "merge": 67,
+      "unprotected_left": 30
+    },
+    "rollout_timing": {
+      "rollouts": 192.0,
+      "seconds": 0.011389491999977963
+    },
+    "split_counts": {
+      "test": 72,
+      "train": 288,
+      "val": 24
+    }
+  },
+  "noise_mid_lat_2_bias_0.2": {
+    "ingest_stats": {
+      "n_instances": 64,
+      "n_runs": 64,
+      "n_scenes": 16,
+      "n_segments": 192,
+      "skipped_short_track": 0
+    },
+    "maneuver_counts": {
+      "cut_in": 58,
+      "lane_keep": 229,
+      "merge": 67,
+      "unprotected_left": 30
+    },
+    "rollout_timing": {
+      "rollouts": 192.0,
+      "seconds": 0.010656172000039987
+    },
+    "split_counts": {
+      "test": 72,
+      "train": 288,
+      "val": 24
+    }
+  },
+  "noise_mid_lat_4_bias_0": {
+    "ingest_stats": {
+      "n_instances": 64,
+      "n_runs": 64,
+      "n_scenes": 16,
+      "n_segments": 192,
+      "skipped_short_track": 0
+    },
+    "maneuver_counts": {
+      "cut_in": 60,
+      "lane_keep": 223,
+      "merge": 71,
+      "unprotected_left": 30
+    },
+    "rollout_timing": {
+      "rollouts": 192.0,
+      "seconds": 0.010682793000000856
+    },
+    "split_counts": {
+      "test": 72,
+      "train": 288,
+      "val": 24
+    }
+  },
+  "noise_mid_lat_4_bias_0.2": {
+    "ingest_stats": {
+      "n_instances": 64,
+      "n_runs": 64,
+      "n_scenes": 16,
+      "n_segments": 192,
+      "skipped_short_track": 0
+    },
+    "maneuver_counts": {
+      "cut_in": 60,
+      "lane_keep": 231,
+      "merge": 60,
+      "unprotected_left": 33
+    },
+    "rollout_timing": {
+      "rollouts": 192.0,
+      "seconds": 0.010707199000023593
+    },
+    "split_counts": {
+      "test": 72,
+      "train": 288,
+      "val": 24
+    }
+  }
+}

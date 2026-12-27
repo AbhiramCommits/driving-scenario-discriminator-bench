@@ -4,9 +4,14 @@ name: sweep
 # synthetic one. Started by hand.
 on:
   workflow_dispatch:
+    inputs:
+      smooth_real:
+        description: Remove label jitter from the real side
+        type: boolean
+        default: true
   push:
     branches: ["feat/real-nuscenes"]
-    paths: ["dsdbench/**", "experiments/*.py", ".github/workflows/sweep.yml"]
+    paths: ["dsdbench/**"]
 
 permissions:
   contents: read
@@ -67,6 +72,7 @@ jobs:
       - run: >
           python -m experiments.run_benchmark --nuscenes-root nuscenes
           --version v1.0-trainval --cell ${{ matrix.cell }} --no-figures
+          ${{ (github.event_name == 'push' || inputs.smooth_real) && '--smooth-real' || '' }}
           --out-dir out --baseline-path out/baseline.json
       - uses: actions/upload-artifact@v4
         with:

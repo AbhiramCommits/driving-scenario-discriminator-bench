@@ -7,6 +7,7 @@ import math
 from pathlib import Path
 
 import numpy as np
+import pyarrow.parquet as pq
 import pytest
 
 from dsdbench.data.nuscenes_ingest import ingest_nuscenes, record_track
@@ -107,6 +108,18 @@ def test_pipeline_runs_on_nuscenes_tables(tables: Path, tmp_path: Path, simulato
         tmp_path / simulator, nuscenes_root=tables, version="v1.0-test", simulator=simulator
     )
     assert manifest["n_real_segments"] == manifest["n_sim_segments"] == 36
+
+
+def test_a_perfect_simulator_matches_the_smoothed_real_side(tables: Path, tmp_path: Path):
+    run_pipeline(
+        tmp_path, nuscenes_root=tables, version="v1.0-test", simulator="replay", smooth_real=True
+    )
+    rows = pq.read_table(tmp_path / "segments.parquet").to_pydict()
+    source = np.array(rows["source"])
+    assert (source == "real").sum() == (source == "sim").sum() == 36 * 61
+    for name in ("x", "y", "heading", "speed", "yaw_rate"):
+        values = np.array(rows[name])
+        np.testing.assert_allclose(values[source == "real"], values[source == "sim"], atol=1e-9)
 
 
 def test_own_frame_removes_position_and_direction():

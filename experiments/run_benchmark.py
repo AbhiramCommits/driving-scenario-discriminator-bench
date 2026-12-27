@@ -452,7 +452,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         description="Sweep simulator realism knobs, train all discriminators, "
         "and regenerate results + figures + baseline.",
     )
-    parser.add_argument("--out-dir", type=Path, default=REPO_ROOT / "experiments")
+    parser.add_argument("--out-dir", type=Path, default=REPO_ROOT / "out")
     parser.add_argument(
         "--nuscenes-root",
         type=Path,
@@ -460,6 +460,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         help="Folder that holds the nuScenes tables. Without it the real side is synthetic.",
     )
     parser.add_argument("--version", default="v1.0-mini", help="nuScenes version folder.")
+    parser.add_argument(
+        "--smooth-real",
+        action="store_true",
+        help="Smooth the nuScenes side like the simulated paths, to remove label jitter.",
+    )
     parser.add_argument("--cell", default=None, help="Run only the cell with this config id.")
     parser.add_argument("--n-scenes", type=int, default=16)
     parser.add_argument("--agents-per-scene", type=int, default=4)
@@ -492,7 +497,11 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     dataset: dict[str, Any]
     if args.nuscenes_root is not None:
-        dataset = {"nuscenes_root": args.nuscenes_root, "version": args.version}
+        dataset = {
+            "nuscenes_root": args.nuscenes_root,
+            "version": args.version,
+            "smooth_real": args.smooth_real,
+        }
         cells = [*SWEEP_CELLS, *NUSCENES_CELLS]
     else:
         dataset = {
