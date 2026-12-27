@@ -12,7 +12,9 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import math
 import os
+import time
 from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
@@ -22,7 +24,7 @@ from numpy.typing import ArrayLike
 from scipy.interpolate import splev, splprep
 
 from dsdbench._sim import SimConfig, State, batch_rollout
-from dsdbench.data.nuscenes_ingest import RawSegment
+from dsdbench.data.nuscenes_ingest import FS_HZ, RawSegment, record_track
 
 logger = logging.getLogger(__name__)
 
@@ -192,6 +194,8 @@ def generate_matched(
     seed_base: int = DEFAULT_SEED_BASE,
     ranges_override: dict[str, tuple[float, float]] | None = None,
     fixed_override: dict[str, float | int] | None = None,
+    fit_accel: bool = True,
+    timing: dict[str, float] | None = None,
 ) -> list[SimSegment]:
     """Generate one simulated counterpart per real segment via batch_rollout.
 
@@ -199,6 +203,12 @@ def generate_matched(
     rollout seeds come from ``seed_base`` + scenario index, independent of
     thread count. ``ranges_override`` / ``fixed_override`` shift the realism
     knobs for benchmark sweeps (see ``sample_config``).
+
+    For nuScenes segments the rollout starts from the labels: it follows the
+    fitted path with the fitted start speed and, when ``fit_accel`` is set, the
+    fitted constant acceleration. The result is sampled at the label times and
+    passed through ``record_track`` like the real one. ``timing`` receives the
+    number of rollouts and the seconds they took.
     """
     if not real_segments:
         return []
@@ -218,6 +228,13 @@ def generate_matched(
             # A stationary real vehicle should not be simulated as creeping away.
             cfg.accel = min(cfg.accel, 0.0)
             record["accel"] = float(cfg.accel)
+        speed0, heading0, horizon = float(seg.speed[0]), float(seg.heading[0]), seg.t.size - 1
+        if seg.fit is not None:
+            speed0, heading0 = seg.fit.speed0, seg.fit.heading0
+            horizon = math.ceil(float(seg.fit.t_obs[-1]) * FS_HZ) + 1
+            if fit_accel:
+                cfg.accel = seg.fit.accel
+                record["accel"] = float(cfg.accel)
         record["config_seed"] = config_seed
         configs.append(cfg)
         paths.append(fit_reference_path(seg.x, seg.y))
@@ -225,33 +242,57 @@ def generate_matched(
             State(
                 x=float(seg.x[0]),
                 y=float(seg.y[0]),
-                heading=float(seg.heading[0]),
-                speed=float(seg.speed[0]),
+                heading=heading0,
+                speed=speed0,
             )
         )
-        horizons.append(int(seg.t.size - 1))
+        horizons.append(int(horizon))
         records.append(record)
 
+    start = time.perf_counter()
     trajectories = batch_rollout(
         configs, paths, states, horizons, n_threads=n_threads, seed_base=seed_base
     )
+    if timing is not None:
+        timing["rollouts"] = float(len(trajectories))
+        timing["seconds"] = time.perf_counter() - start
     logger.info("generated %d simulated segments (n_threads=%d)", len(trajectories), n_threads)
 
     sims: list[SimSegment] = []
     for real, traj, record in zip(real_segments, trajectories, records, strict=True):
-        sims.append(
-            SimSegment(
-                RawSegment(
-                    scene_id=real.scene_id,
-                    agent_token=real.agent_token,
-                    t=traj[:, 0].copy(),
-                    x=traj[:, 1].copy(),
-                    y=traj[:, 2].copy(),
-                    heading=traj[:, 3].copy(),
-                    speed=traj[:, 4].copy(),
-                    yaw_rate=traj[:, 5].copy(),
-                ),
-                config=record,
+        channels = tuple(traj[:, i].copy() for i in range(6))
+        if real.fit is not None:
+            t_obs = real.fit.t_obs
+            channels = record_track(
+                t_obs, *(np.interp(t_obs, traj[:, 0], traj[:, i]) for i in (1, 2, 3))
             )
+        sims.append(SimSegment(RawSegment(real.scene_id, real.agent_token, *channels), record))
+    return sims
+
+
+def generate_replay(real_segments: Sequence[RawSegment]) -> list[SimSegment]:
+    """A near-perfect simulator, as a control for nuScenes segments.
+
+    Drives the fitted path with the real speed at every moment and no errors.
+    Whatever still gives it away is label jitter and path smoothing, not
+    driving behaviour.
+    """
+    sims: list[SimSegment] = []
+    for real in real_segments:
+        if real.fit is None:
+            raise ValueError("the replay control needs nuScenes segments")
+        t_obs, x_obs, y_obs = real.fit.t_obs, real.fit.x_obs, real.fit.y_obs
+        path = fit_reference_path(x_obs, y_obs)
+        path_s = np.concatenate(([0.0], np.cumsum(np.hypot(*np.diff(path, axis=0).T))))
+        real_s = np.concatenate(([0.0], np.cumsum(np.hypot(np.diff(x_obs), np.diff(y_obs)))))
+        direction = np.unwrap(np.arctan2(*np.gradient(path, axis=0).T[::-1]))
+        channels = record_track(
+            t_obs,
+            np.interp(real_s, path_s, path[:, 0]),
+            np.interp(real_s, path_s, path[:, 1]),
+            np.interp(real_s, path_s, direction),
+        )
+        sims.append(
+            SimSegment(RawSegment(real.scene_id, real.agent_token, *channels), {"replay": True})
         )
     return sims

@@ -1,19 +1,25 @@
 """Benchmark sweep: simulator realism knobs x discriminator models.
 
 Sweeps the simulator realism knobs -- 3 observation-noise levels x 3 actuation
-latency settings x 2 controller-bias settings -- rebuilds the synthetic
-fallback dataset per configuration, trains all three discriminators (gbt, cnn,
-transformer) on each, and evaluates every run with the statistical harness.
-Outputs a single ``results.parquet`` (one row per config x model, scope
-'overall' or 'slice') plus a DuckDB database with the ``sweep_results`` table
-and the sweep queries of ``dsdbench/data/queries.sql``. Also regenerates
-``docs/figures/``, ``artifacts/baseline.json`` (from the representative
-mid-knob CNN run) and, with ``--write-readme``, README.md.
+latency settings x 2 controller-bias settings -- rebuilds the dataset per
+configuration, trains all three discriminators (gbt, cnn, transformer) on each,
+and evaluates every run with the statistical harness. The real side is nuScenes
+with ``--nuscenes-root`` and synthetic otherwise. nuScenes adds two more cells:
+``constant_speed`` (no fitted acceleration) and ``replay`` (a control that
+copies the real speeds, so its AUC is the floor of the method).
+
+Outputs ``results.parquet`` (one row per config x model, scope 'overall' or
+'slice'), a DuckDB database with the sweep queries of
+``dsdbench/data/queries.sql``, ``cells.json`` (dataset sizes and rollout times),
+``docs/figures/`` and ``artifacts/baseline.json`` (from the representative
+mid-knob CNN run). ``--cell`` runs one cell, so cells can run in parallel;
+``experiments.collect`` joins them.
 """
 
 from __future__ import annotations
 
 import argparse
+import json
 import logging
 import shutil
 import sys
@@ -91,8 +97,8 @@ QUICK_EVAL_CONFIG = {
     "regression_threshold": 0.05,
 }
 
-CNN_CONFIG = {"epochs": 2, "batch_size": 64, "lr": 1e-3, "weight_decay": 1e-4, "seed": 0}
-TRANSFORMER_CONFIG = {"epochs": 2, "batch_size": 64, "lr": 1e-3, "weight_decay": 1e-4, "seed": 0}
+CNN_CONFIG = {"epochs": 8, "batch_size": 64, "lr": 1e-3, "weight_decay": 1e-4, "seed": 0}
+TRANSFORMER_CONFIG = {"epochs": 8, "batch_size": 64, "lr": 1e-3, "weight_decay": 1e-4, "seed": 0}
 GBT_CONFIG = {
     "n_estimators": 150,
     "n_cv_folds": 3,
@@ -104,8 +110,22 @@ GBT_CONFIG = {
 
 REPRESENTATIVE = ("mid", 2, 0.0, "cnn")  # used for ROC/reliability/forest figures
 
+Cell = tuple[str, int, float, str]  # noise level, latency steps, steering bias, simulator
+SWEEP_CELLS: tuple[Cell, ...] = tuple(
+    (noise, latency, bias, "fitted")
+    for noise in NOISE_LEVELS
+    for latency in LATENCY_SETTINGS
+    for bias in BIAS_SETTINGS
+)
+NUSCENES_CELLS: tuple[Cell, ...] = (
+    ("low", 0, 0.0, "constant_speed"),
+    ("low", 0, 0.0, "replay"),
+)
 
-def config_id(noise_level: str, latency: int, bias: float) -> str:
+
+def config_id(noise_level: str, latency: int, bias: float, simulator: str = "fitted") -> str:
+    if simulator != "fitted":
+        return simulator
     return f"noise_{noise_level}_lat_{latency}_bias_{bias:g}"
 
 
@@ -146,6 +166,7 @@ def _row_from_summary(
     noise_level: str,
     latency: int,
     bias: float,
+    simulator: str,
     model: str,
     summary: dict[str, Any],
 ) -> list[dict[str, Any]]:
@@ -157,6 +178,7 @@ def _row_from_summary(
         "knob_noise": noise_level,
         "knob_latency": int(latency),
         "knob_bias": float(bias),
+        "simulator": simulator,
         "model": model,
         "split_used": summary["split_used"],
     }
@@ -213,81 +235,77 @@ def _row_from_summary(
 def run_sweep(
     out_dir: str | Path,
     *,
-    n_scenes: int,
-    agents_per_scene: int,
-    duration_s: float,
-    epochs: int,
+    cells: Sequence[Cell],
     models: Sequence[str],
-    noise_levels: Sequence[str],
-    latency_settings: Sequence[int],
-    bias_settings: Sequence[float],
+    epochs: int,
+    dataset: dict[str, Any],
     quick: bool = False,
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
-    """Run the full sweep; returns (result rows, representative artifacts)."""
+    """Run the given cells; returns (result rows, representative artifacts).
+
+    ``dataset`` holds the ``run_pipeline`` arguments that choose the real side.
+    """
     out = Path(out_dir)
     runs_root = out / "runs"
     rows: list[dict[str, Any]] = []
     representative: dict[str, Any] = {}
+    cell_info: dict[str, Any] = {}
 
     # Import temporal (torch) only when a temporal model is actually trained,
     # so gbt subprocesses that re-import this module never load torch.
     if any(model in ("cnn", "transformer") for model in models):
         import dsdbench.models.temporal  # noqa: F401  (registers "cnn", "transformer")
 
-    for noise_level in noise_levels:
-        for latency in latency_settings:
-            for bias in bias_settings:
-                cid = config_id(noise_level, latency, bias)
-                data_dir = runs_root / cid / "data"
-                ranges, fixed = knob_overrides(noise_level, latency, bias)
-                t0 = time.monotonic()
-                run_pipeline(
-                    data_dir,
-                    synthetic_fallback=True,
-                    n_scenes=n_scenes,
-                    agents_per_scene=agents_per_scene,
-                    duration_s=duration_s,
-                    seed=0,
-                    knob_ranges=ranges,
-                    knob_fixed=fixed,
-                )
-                logger.info("[%s] dataset built in %.1fs", cid, time.monotonic() - t0)
+    for noise_level, latency, bias, simulator in cells:
+        cid = config_id(noise_level, latency, bias, simulator)
+        data_dir = runs_root / cid / "data"
+        ranges, fixed = knob_overrides(noise_level, latency, bias)
+        t0 = time.monotonic()
+        manifest = run_pipeline(
+            data_dir, **dataset, knob_ranges=ranges, knob_fixed=fixed, simulator=simulator
+        )
+        logger.info("[%s] dataset built in %.1fs", cid, time.monotonic() - t0)
+        cell_info[cid] = {
+            key: manifest[key]
+            for key in ("ingest_stats", "maneuver_counts", "split_counts", "rollout_timing")
+        }
 
-                for model in models:
-                    run_dir = runs_root / cid / model
-                    run_dir.mkdir(parents=True, exist_ok=True)
-                    train_config = {
-                        "data_dir": str(data_dir),
-                        "arch": model,
-                        **_model_config(model),
-                    }
-                    if model != "gbt":
-                        train_config["epochs"] = epochs
-                    (run_dir / "config.yaml").write_text(
-                        yaml.safe_dump(train_config, sort_keys=False)
-                    )
-                    t0 = time.monotonic()
-                    trainer = create(model, train_config)
-                    trainer.train(data_dir, train_config, run_dir)
-                    train_s = time.monotonic() - t0
+        for model in models:
+            run_dir = runs_root / cid / model
+            run_dir.mkdir(parents=True, exist_ok=True)
+            train_config = {
+                "data_dir": str(data_dir),
+                "arch": model,
+                **_model_config(model),
+            }
+            if model != "gbt":
+                train_config["epochs"] = epochs
+            (run_dir / "config.yaml").write_text(yaml.safe_dump(train_config, sort_keys=False))
+            t0 = time.monotonic()
+            trainer = create(model, train_config)
+            trainer.train(data_dir, train_config, run_dir)
+            train_s = time.monotonic() - t0
 
-                    eval_config = dict(QUICK_EVAL_CONFIG if quick else EVAL_CONFIG)
-                    summary = run_evaluation(run_dir, eval_config)
-                    rows.extend(_row_from_summary(cid, noise_level, latency, bias, model, summary))
-                    if (noise_level, latency, bias, model) == REPRESENTATIVE:
-                        representative = {
-                            "run_dir": run_dir,
-                            "summary": dict(summary),
-                            "eval_config": eval_config,
-                        }
-                        write_outputs(run_dir, summary, eval_config)
-                    logger.info(
-                        "[%s/%s] train %.1fs (auc %.3f)",
-                        cid,
-                        model,
-                        train_s,
-                        summary["metrics"]["auc_roc"],
-                    )
+            eval_config = dict(QUICK_EVAL_CONFIG if quick else EVAL_CONFIG)
+            summary = run_evaluation(run_dir, eval_config)
+            rows.extend(
+                _row_from_summary(cid, noise_level, latency, bias, simulator, model, summary)
+            )
+            if simulator == "fitted" and (noise_level, latency, bias, model) == REPRESENTATIVE:
+                representative = {
+                    "run_dir": run_dir,
+                    "summary": dict(summary),
+                    "eval_config": eval_config,
+                }
+                write_outputs(run_dir, summary, eval_config)
+            logger.info(
+                "[%s/%s] train %.1fs (auc %.3f)",
+                cid,
+                model,
+                train_s,
+                summary["metrics"]["auc_roc"],
+            )
+    (out / "cells.json").write_text(json.dumps(cell_info, indent=2, sort_keys=True))
     return rows, representative
 
 
@@ -328,6 +346,7 @@ def make_figures(
 
     # 1. Knob degradation: mean AUC per knob level, per model.
     by_model: dict[str, dict[str, list[tuple[str, float]]]] = defaultdict(lambda: defaultdict(list))
+    rows = [r for r in rows if r["simulator"] == "fitted"]
     overall = [r for r in rows if r["scope"] == "overall"]
     for r in overall:
         by_model[r["model"]]["noise"].append((r["knob_noise"], r["auc"]))
@@ -431,18 +450,26 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="python -m experiments.run_benchmark",
         description="Sweep simulator realism knobs, train all discriminators, "
-        "and regenerate results + figures + baseline + README.",
+        "and regenerate results + figures + baseline.",
     )
     parser.add_argument("--out-dir", type=Path, default=REPO_ROOT / "experiments")
+    parser.add_argument(
+        "--nuscenes-root",
+        type=Path,
+        default=None,
+        help="Folder that holds the nuScenes tables. Without it the real side is synthetic.",
+    )
+    parser.add_argument("--version", default="v1.0-mini", help="nuScenes version folder.")
+    parser.add_argument("--cell", default=None, help="Run only the cell with this config id.")
     parser.add_argument("--n-scenes", type=int, default=16)
     parser.add_argument("--agents-per-scene", type=int, default=4)
     parser.add_argument("--duration-s", type=float, default=12.0)
-    parser.add_argument("--epochs", type=int, default=2)
+    parser.add_argument("--epochs", type=int, default=8)
     parser.add_argument("--quick", action="store_true", help="1 config x cnn only (test/dev mode).")
     parser.add_argument(
         "--skip-sweep",
         action="store_true",
-        help="Skip the sweep; regenerate figures/baseline/readme only.",
+        help="Skip the sweep; regenerate figures and baseline only.",
     )
     parser.add_argument("--no-figures", action="store_true")
     parser.add_argument(
@@ -458,24 +485,32 @@ def main(argv: Sequence[str] | None = None) -> int:
         help="Override the baseline JSON path (default artifacts/baseline.json).",
     )
     parser.add_argument(
-        "--write-readme", action="store_true", help="Regenerate README.md from README.template.md."
-    )
-    parser.add_argument(
         "--write-throughput", action="store_true", help="Re-measure batch_rollout throughput."
     )
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
 
-    if args.quick:
-        noise_levels = [NOISE_LEVELS[1]]
-        latency_settings = [LATENCY_SETTINGS[1]]
-        bias_settings = [BIAS_SETTINGS[0]]
-        models = ["cnn"]
+    dataset: dict[str, Any]
+    if args.nuscenes_root is not None:
+        dataset = {"nuscenes_root": args.nuscenes_root, "version": args.version}
+        cells = [*SWEEP_CELLS, *NUSCENES_CELLS]
     else:
-        noise_levels = list(NOISE_LEVELS)
-        latency_settings = list(LATENCY_SETTINGS)
-        bias_settings = list(BIAS_SETTINGS)
-        models = list(MODELS)
+        dataset = {
+            "synthetic_fallback": True,
+            "n_scenes": args.n_scenes,
+            "agents_per_scene": args.agents_per_scene,
+            "duration_s": args.duration_s,
+            "seed": 0,
+        }
+        cells = list(SWEEP_CELLS)
+    models = list(MODELS)
+    if args.quick:
+        cells = [(NOISE_LEVELS[1], LATENCY_SETTINGS[1], BIAS_SETTINGS[0], "fitted")]
+        models = ["cnn"]
+    if args.cell is not None:
+        cells = [c for c in cells if config_id(*c) == args.cell]
+        if not cells:
+            parser.error(f"no cell {args.cell!r}")
 
     if args.skip_sweep:
         out = Path(args.out_dir)
@@ -495,14 +530,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         start = time.monotonic()
         rows, representative = run_sweep(
             args.out_dir,
-            n_scenes=args.n_scenes,
-            agents_per_scene=args.agents_per_scene,
-            duration_s=args.duration_s,
-            epochs=args.epochs,
+            cells=cells,
             models=models,
-            noise_levels=noise_levels,
-            latency_settings=latency_settings,
-            bias_settings=bias_settings,
+            epochs=args.epochs,
+            dataset=dataset,
             quick=args.quick,
         )
         logger.info(
@@ -512,17 +543,14 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     if not args.no_figures:
         make_figures(args.out_dir, rows, representative, figures_dir=args.figures_dir)
-    write_baseline(representative, baseline_path=args.baseline_path)
+    if representative:
+        write_baseline(representative, baseline_path=args.baseline_path)
 
     if args.write_throughput:
         from experiments.benchmark_throughput import write_throughput
 
         write_throughput(Path(args.out_dir) / "throughput.json")
 
-    if args.write_readme:
-        from experiments.write_readme import main as write_readme_main
-
-        return write_readme_main(["--results", str(Path(args.out_dir) / "results.parquet")])
     return 0
 
 

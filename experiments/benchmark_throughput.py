@@ -1,14 +1,10 @@
-"""Measure ``dsdbench._sim.batch_rollout`` throughput at 1 vs 8 threads.
-
-Numbers are machine-dependent (they are reported in the README as such), but
-the measurement itself is a committed, deterministic script so the figures can
-be regenerated anywhere with ``make reproduce``.
-"""
+"""Measure ``dsdbench._sim.batch_rollout`` throughput at 1 and more threads."""
 
 from __future__ import annotations
 
 import argparse
 import json
+import os
 import platform
 import sys
 import time
@@ -61,11 +57,13 @@ def write_throughput(
 ) -> dict[str, Any]:
     """Measure and persist throughput JSON; returns the measurement dict."""
     rate_1 = measure(1, n_rollouts, horizon, repeats)
-    rate_8 = measure(8, n_rollouts, horizon, repeats)
+    n_threads = min(8, os.cpu_count() or 1)
+    rate_n = measure(n_threads, n_rollouts, horizon, repeats)
     payload = {
         "rollouts_per_sec_n_threads_1": round(rate_1, 1),
-        "rollouts_per_sec_n_threads_8": round(rate_8, 1),
-        "speedup_8_vs_1": round(rate_8 / rate_1, 2),
+        "n_threads": n_threads,
+        "rollouts_per_sec_n_threads": round(rate_n, 1),
+        "speedup": round(rate_n / rate_1, 2),
         "n_rollouts": n_rollouts,
         "horizon": horizon,
         "repeats": repeats,
@@ -80,7 +78,7 @@ def write_throughput(
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="python -m experiments.benchmark_throughput",
-        description="Measure batch_rollout throughput at 1 vs 8 threads.",
+        description="Measure batch_rollout throughput at 1 and more threads.",
     )
     parser.add_argument(
         "--out",

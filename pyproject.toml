@@ -25,9 +25,6 @@ dev = [
     "mypy>=1.11",
     "pre-commit>=3.7",
 ]
-nuscenes = [
-    "nuscenes-devkit>=1.1.9",
-]
 ml = [
     "lightgbm>=4.1",
     "shap>=0.44",
@@ -71,8 +68,6 @@ module = [
     "scipy",
     "scipy.*",
     "yaml",
-    "nuscenes",
-    "nuscenes.*",
     "pyarrow",
     "pyarrow.*",
     "torch",

@@ -36,7 +36,7 @@ import pyarrow.parquet as pq
 from dsdbench.data.features import FEATURE_NAMES, extract_features
 from dsdbench.data.maneuver_labels import ManeuverLabeler
 from dsdbench.data.nuscenes_ingest import RawSegment, ingest_nuscenes, ingest_synthetic
-from dsdbench.data.sim_generator import SAMPLING_RANGES, generate_matched
+from dsdbench.data.sim_generator import SAMPLING_RANGES, generate_matched, generate_replay
 
 logger = logging.getLogger(__name__)
 
@@ -154,12 +154,18 @@ def run_pipeline(
     db_name: str = "benchmark.duckdb",
     knob_ranges: dict[str, tuple[float, float] | list[float]] | None = None,
     knob_fixed: dict[str, float | int] | None = None,
+    simulator: str = "fitted",
 ) -> dict[str, Any]:
     """Run the full pipeline and return a build summary dict.
 
     ``knob_ranges`` / ``knob_fixed`` override the simulator realism knobs for
     benchmark sweeps (see ``dsdbench.data.sim_generator.sample_config``).
+    ``simulator`` applies to nuScenes only: "fitted" uses the best constant
+    acceleration, "constant_speed" uses none, and "replay" is the control that
+    copies the real speeds.
     """
+    if simulator not in ("fitted", "constant_speed", "replay"):
+        raise ValueError(f"unknown simulator {simulator!r}")
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
 
@@ -178,15 +184,22 @@ def run_pipeline(
     ranges_override = {
         key: (float(values[0]), float(values[1])) for key, values in (knob_ranges or {}).items()
     }
-    sim_segments = generate_matched(
-        real_segments,
-        n_threads=n_threads,
-        ranges_override=ranges_override or None,
-        fixed_override=knob_fixed,
-    )
-    # The simulator output is exact ground truth; record it with the same
-    # sensor model as the real side.
-    _apply_recorder_noise([sim_seg.segment for sim_seg in sim_segments], tag="sim")
+    timing: dict[str, float] = {}
+    if simulator == "replay":
+        sim_segments = generate_replay(real_segments)
+    else:
+        sim_segments = generate_matched(
+            real_segments,
+            n_threads=n_threads,
+            ranges_override=ranges_override or None,
+            fixed_override=knob_fixed,
+            fit_accel=simulator == "fitted",
+            timing=timing,
+        )
+    if synthetic_fallback:
+        # The simulator output is exact ground truth; record it with the same
+        # sensor model as the real side.
+        _apply_recorder_noise([sim_seg.segment for sim_seg in sim_segments], tag="sim")
     labeler = ManeuverLabeler()
     splits = assign_splits(seg.scene_id for seg in real_segments)
 
@@ -229,6 +242,7 @@ def run_pipeline(
         "n_real_segments": len(real_segments),
         "n_sim_segments": len(sim_segments),
         "ingest_stats": ingest_stats,
+        "rollout_timing": timing,
         "maneuver_counts": dict(sorted(maneuver_counts.items())),
         "split_counts": dict(sorted(split_counts.items())),
         "sim_config_keys": sorted(sim_segments[0].config) if sim_segments else [],
@@ -246,6 +260,7 @@ def run_pipeline(
             "n_threads": n_threads,
             "knob_ranges": {k: list(v) for k, v in ranges_override.items()} or None,
             "knob_fixed": knob_fixed,
+            "simulator": simulator,
         },
     }
     (out / "manifest.json").write_text(json.dumps(manifest, indent=2, sort_keys=True))
@@ -355,7 +370,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         "--nuscenes-root",
         type=Path,
         default=None,
-        help="nuScenes dataroot (real ingest; requires dsdbench[nuscenes]).",
+        help="Folder that holds the nuScenes tables, e.g. DIR for DIR/v1.0-mini/scene.json.",
     )
     parser.add_argument("--version", default="v1.0-mini", help="nuScenes dataset version.")
     parser.add_argument(

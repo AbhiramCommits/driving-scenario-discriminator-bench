@@ -58,7 +58,7 @@ jobs:
           EOF
           python -m dsdbench.train --model cnn --config configs/cnn.yaml \
             --data-dir build/bench-gate --artifacts-dir build/artifacts-gate \
-            --version gate --epochs 2
+            --version gate --epochs 8
           python -m dsdbench.evaluate --run build/artifacts-gate/cnn/gate \
             --baseline artifacts/baseline.json \
             --n-resamples 300 --n-permutations 100 --n-jobs 1
