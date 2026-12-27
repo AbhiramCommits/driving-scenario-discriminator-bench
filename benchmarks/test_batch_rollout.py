@@ -2,7 +2,7 @@
 
 Not collected by the normal test suite (``testpaths = ["tests"]``); run with:
 
-    pytest benchmarks --benchmark-only --benchmark-json docs/bench.json
+    pytest benchmarks --benchmark-only
 """
 
 from __future__ import annotations

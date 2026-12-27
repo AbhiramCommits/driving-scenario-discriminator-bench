@@ -1,0 +1,10 @@
+{
+  "horizon": 60,
+  "machine": "Linux-7.0.0-1024-azure-x86_64-with-glibc2.43",
+  "n_rollouts": 256,
+  "n_threads": 4,
+  "repeats": 3,
+  "rollouts_per_sec_n_threads": 16751.1,
+  "rollouts_per_sec_n_threads_1": 8733.1,
+  "speedup": 1.92
+}

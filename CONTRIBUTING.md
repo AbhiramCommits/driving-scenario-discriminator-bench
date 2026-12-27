@@ -14,8 +14,8 @@ pre-commit install
 ```
 
 `[dev]` = pytest/ruff/mypy/pre-commit, `[ml]` = torch/lightgbm/shap/scikit-learn,
-`[eval]` = joblib/matplotlib. nuScenes ingestion additionally needs
-`pip install "dsdbench[nuscenes]"` and a dataroot.
+`[eval]` = joblib/matplotlib. nuScenes needs no extra package, only its label
+tables (see the README).
 
 ## Checks before submitting
 
@@ -37,9 +37,8 @@ against `artifacts/baseline.json`.
   (simulator rollouts, training, bootstrap, permutations). If you add a
   source of randomness, it must be seeded and survive
   `scripts/profile_determinism.py` and `dsdbench.replay`.
-- **Numbers in the README are generated.** Update `README.template.md`, not
-  `README.md`; regenerate with `make reproduce` (or
-  `python -m experiments.write_readme` for the tables only).
+- **Numbers in the README come from `results/`.** Those files are written by the
+  `sweep` workflow. Rerun it instead of editing numbers.
 - **Statistics cite their method.** Every function in `dsdbench/eval/` names
   its method and primary citation in the docstring; keep that up.
 - **Regressions gate CI.** If a change alters simulator realism, update the

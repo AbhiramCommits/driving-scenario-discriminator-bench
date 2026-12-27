@@ -53,6 +53,7 @@ def load_dataset(data_dir: str | Path, seq_len: int = 61) -> Dataset:
     features = {k: [v[i] for i in feature_order] for k, v in features_raw.items()}
 
     trajectories, segment_ids = pivot_trajectories(segments_raw, seq_len)
+    trajectories = to_own_frame(trajectories)
     feature_matrix = np.column_stack(
         [np.asarray(features[name], dtype=np.float32) for name in FEATURE_NAMES]
     )
@@ -85,6 +86,21 @@ def pivot_trajectories(
     cols = [np.asarray(segments[name], dtype=np.float64)[order] for name in TRAJECTORY_CHANNELS]
     stacked = np.stack(cols, axis=1)  # (M, 6)
     return stacked.reshape(len(unique_ids), seq_len, 6).astype(np.float32), unique_ids
+
+
+def to_own_frame(trajectories: np.ndarray) -> np.ndarray:
+    """Move each (t, x, y, heading, ...) segment to start at the origin, facing +x.
+
+    Otherwise the position channels mostly say where on the map a segment is.
+    """
+    out = trajectories.copy()
+    dx = trajectories[:, :, 1] - trajectories[:, :1, 1]
+    dy = trajectories[:, :, 2] - trajectories[:, :1, 2]
+    h0 = trajectories[:, :1, 3]
+    out[:, :, 1] = np.cos(h0) * dx + np.sin(h0) * dy
+    out[:, :, 2] = -np.sin(h0) * dx + np.cos(h0) * dy
+    out[:, :, 3] = trajectories[:, :, 3] - h0
+    return out
 
 
 def set_seed(seed: int) -> None:

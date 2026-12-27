@@ -1,0 +1,124 @@
+name: sweep
+
+# The full sweep: every cell on the 850 labelled nuScenes scenes, and the
+# synthetic one. Started by hand.
+on:
+  workflow_dispatch:
+    inputs:
+      smooth_real:
+        description: Remove label jitter from the real side
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+env:
+  META: https://motional-nuscenes.s3.amazonaws.com/public/v1.0/v1.0-trainval_meta.tgz
+
+jobs:
+  tables:
+    runs-on: ubuntu-latest
+    outputs:
+      cells: ${{ steps.cells.outputs.cells }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        id: cache
+        with:
+          path: nuscenes
+          key: nuscenes-trainval-tables
+      - name: Download the label tables (no sensor data)
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          mkdir nuscenes
+          curl -sSf --retry 5 -o meta.tgz "$META"
+          tar -xzf meta.tgz -C nuscenes --wildcards 'v1.0-trainval/category.json' \
+            'v1.0-trainval/instance.json' 'v1.0-trainval/scene.json' \
+            'v1.0-trainval/sample.json' 'v1.0-trainval/sample_annotation.json'
+          ls -la nuscenes/v1.0-trainval
+      - id: cells
+        run: |
+          python3 - >> "$GITHUB_OUTPUT" <<'EOF'
+          import json
+          cells = [f"noise_{n}_lat_{l}_bias_{b}" for n in ("low", "mid", "high") for l in (0, 2, 4) for b in ("0", "0.2")]
+          print("cells=" + json.dumps([*cells, "constant_speed", "replay"]))
+          EOF
+
+  nuscenes:
+    needs: tables
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        cell: ${{ fromJSON(needs.tables.outputs.cells) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: actions/cache/restore@v4
+        with:
+          path: nuscenes
+          key: nuscenes-trainval-tables
+          fail-on-cache-miss: true
+      - run: |
+          pip install -q torch --index-url https://download.pytorch.org/whl/cpu
+          pip install -q -e ".[dev,ml,eval]"
+      - run: >
+          python -m experiments.run_benchmark --nuscenes-root nuscenes
+          --version v1.0-trainval --cell ${{ matrix.cell }} --no-figures
+          ${{ inputs.smooth_real && '--smooth-real' || '' }}
+          --out-dir out --baseline-path out/baseline.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cell-${{ matrix.cell }}
+          path: |
+            out/results.parquet
+            out/cells.json
+
+  synthetic:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: |
+          pip install -q torch --index-url https://download.pytorch.org/whl/cpu
+          pip install -q -e ".[dev,ml,eval]"
+      - run: |
+          python -m experiments.run_benchmark --write-throughput --out-dir out \
+            --figures-dir out/figures --baseline-path out/baseline.json
+          python -m experiments.collect out out/collected
+          lscpu | grep -E '^(Model name|CPU\(s\):)' > out/machine.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: synthetic
+          path: |
+            out/collected
+            out/figures
+            out/baseline.json
+            out/throughput.json
+            out/machine.txt
+
+  collect:
+    needs: nuscenes
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install -q -e ".[dev,ml,eval]" --extra-index-url https://download.pytorch.org/whl/cpu
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: cell-*
+          path: cells
+      - run: python -m experiments.collect cells out && cat out/summary.md
+      - uses: actions/upload-artifact@v4
+        with:
+          name: nuscenes
+          path: out

@@ -1,34 +1,32 @@
 """Ingest driving trajectories from nuScenes (or a synthetic fallback) and cut them
 into fixed-rate, fixed-length per-agent segments.
 
-The primary input is the nuScenes v1.0-mini split read through the
-``nuscenes-devkit`` package. Per-agent pose tracks are resampled to a fixed
-10 Hz grid, lightly smoothed, differentiated into speed / yaw-rate, and cut
-into 6 s windows with 50 % overlap. Tracks shorter than one window (or with
-fewer observations than a window needs) are skipped and counted in the logged
-stats. All coordinates are expressed in a map-relative frame (the nuScenes
-global frame, translated by the scene origin so the scene starts near the
-origin).
+nuScenes labels every road user twice a second. ``ingest_nuscenes`` reads those
+labels straight from the JSON tables (the ``v1.0-*_meta`` archive is enough; no
+sensor data is needed), keeps moving vehicles, and cuts each track into 6 s
+windows with 50 % overlap. ``record_track`` turns the 2 Hz labels of a window
+into 10 Hz channels. Simulated segments go through the same function at the same
+label times, so interpolation cannot give the simulator away.
 
-Because downloading nuScenes requires credentials, the ``--synthetic-fallback``
-flag generates a deterministic stand-in dataset from map-free spline paths so
-the full pipeline runs end-to-end without the dataset. CI uses this flag.
+``--synthetic-fallback`` generates a deterministic stand-in dataset from
+map-free spline paths, so CI can run the pipeline without a download.
 """
 
 from __future__ import annotations
 
 import argparse
 import hashlib
+import json
 import logging
 import math
+from collections import defaultdict
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, cast
+from typing import Any
 
 import numpy as np
 from numpy.typing import ArrayLike
-from scipy.ndimage import uniform_filter1d
 
 from dsdbench._sim import SimConfig, State, rollout
 
@@ -50,7 +48,8 @@ class RawSegment:
     """One fixed-length segment of a single agent's trajectory.
 
     All arrays are float64 with shape (61,) for the default 6 s / 10 Hz
-    settings. ``heading`` is continuous (unwrapped), in radians.
+    settings. ``heading`` is continuous (unwrapped), in radians. ``fit`` is set
+    on nuScenes segments only.
     """
 
     scene_id: str
@@ -61,6 +60,19 @@ class RawSegment:
     heading: np.ndarray
     speed: np.ndarray
     yaw_rate: np.ndarray
+    fit: TrackFit | None = field(default=None, kw_only=True)
+
+
+@dataclass
+class TrackFit:
+    """What the simulator needs to start from a labelled track."""
+
+    t_obs: np.ndarray  # label times, starting at 0
+    x_obs: np.ndarray
+    y_obs: np.ndarray
+    heading0: float
+    speed0: float  # speed and acceleration of the best constant-acceleration
+    accel: float  # fit to the distance travelled
 
 
 def cut_windows(
@@ -126,149 +138,124 @@ def cut_windows(
 
 
 def ingest_nuscenes(
-    root: str | Path, version: str = "v1.0-mini"
-) -> tuple[list[RawSegment], dict[str, int]]:  # pragma: no cover
-    """Ingest the nuScenes dataset at ``root`` and return per-agent segments.
+    root: str | Path,
+    version: str = "v1.0-mini",
+    *,
+    category: str = "vehicle.",
+    min_mean_speed: float = 1.0,
+) -> tuple[list[RawSegment], dict[str, int]]:
+    """Read the nuScenes tables under ``root/version`` and return segments.
 
-    Requires the ``nuscenes-devkit`` package (install ``dsdbench[nuscenes]``).
+    Keeps road users whose category starts with ``category`` and windows with a
+    mean speed of at least ``min_mean_speed`` m/s, because most labelled
+    vehicles are parked.
     """
-    try:
-        from nuscenes.nuscenes import NuScenes
-    except ImportError as exc:
-        raise ImportError(
-            "ingesting nuScenes requires the nuscenes-devkit package; install "
-            "with `pip install 'dsdbench[nuscenes]'` or pass --synthetic-fallback"
-        ) from exc
+    tables = Path(root) / version
 
-    nusc = NuScenes(version=version, dataroot=str(root), verbose=False)
+    def load(name: str) -> list[dict[str, Any]]:
+        rows: list[dict[str, Any]] = json.loads((tables / f"{name}.json").read_text())
+        return rows
+
+    categories = {c["token"] for c in load("category") if c["name"].startswith(category)}
+    instances = {i["token"] for i in load("instance") if i["category_token"] in categories}
+    scene_names = {s["token"]: str(s["name"]) for s in load("scene")}
+    samples = {
+        s["token"]: (scene_names[s["scene_token"]], s["timestamp"] / 1e6) for s in load("sample")
+    }
+
+    tracks: dict[tuple[str, str], list[tuple[float, float, float, float]]] = defaultdict(list)
+    for ann in load("sample_annotation"):
+        if ann["instance_token"] not in instances:
+            continue
+        scene_id, stamp = samples[ann["sample_token"]]
+        x, y = ann["translation"][:2]
+        tracks[(scene_id, ann["instance_token"])].append(
+            (stamp, float(x), float(y), _quat_to_yaw(ann["rotation"]))
+        )
+
     stats = {
-        "n_scenes": 0,
-        "n_instances": 0,
+        "n_scenes": len(scene_names),
+        "n_instances": len(tracks),
         "n_runs": 0,
         "n_segments": 0,
         "skipped_short_track": 0,
+        "skipped_slow_window": 0,
     }
     segments: list[RawSegment] = []
-    window_n = int(round(FS_HZ * WINDOW_S)) + 1
-
-    for scene in nusc.scene:
-        stats["n_scenes"] += 1
-        instances = _collect_scene_instances(nusc, scene)
-        origin = _scene_origin(nusc, scene)
-        for token, (t_obs, xs, ys, hs) in sorted(instances.items()):
-            stats["n_instances"] += 1
-            xs = xs - origin[0]
-            ys = ys - origin[1]
-            for run_t, run_x, run_y, run_h in _split_runs(t_obs, xs, ys, hs):
-                if run_t[-1] - run_t[0] < WINDOW_S - 1e-9:
-                    stats["skipped_short_track"] += 1
-                    continue
-                t_grid = np.arange(run_t[0], run_t[-1] + 1e-9, 1.0 / FS_HZ)
-                if t_grid.size < window_n:
-                    stats["skipped_short_track"] += 1
-                    continue
-                stats["n_runs"] += 1
-                x_r = _resample(run_t, run_x, t_grid)
-                y_r = _resample(run_t, run_y, t_grid)
-                h_r = _resample(run_t, np.unwrap(run_h), t_grid)
-                speed, yaw_rate = _derive_kinematics(x_r, y_r, h_r)
-                for seg in cut_windows(
-                    t_grid - t_grid[0],
-                    x_r,
-                    y_r,
-                    h_r,
-                    speed,
-                    yaw_rate,
-                    scene_id=scene["name"],
-                    agent_token=token,
-                ):
+    for (scene_id, token), rows in sorted(tracks.items()):
+        obs = np.asarray(sorted(rows), dtype=np.float64)
+        windows = 0
+        for run in _split_runs(obs):
+            stats["n_runs"] += 1
+            for window in _label_windows(run):
+                windows += 1
+                seg = _segment_from_labels(window, scene_id, token)
+                if float(seg.speed.mean()) < min_mean_speed:
+                    stats["skipped_slow_window"] += 1
+                else:
                     segments.append(seg)
-                    stats["n_segments"] += 1
-
-    logger.info(
-        "nuScenes ingest: %d scenes, %d instances, %d runs, %d segments; "
-        "skipped %d tracks shorter than %.1f s",
-        stats["n_scenes"],
-        stats["n_instances"],
-        stats["n_runs"],
-        stats["n_segments"],
-        stats["skipped_short_track"],
-        WINDOW_S,
-    )
+        if windows == 0:
+            stats["skipped_short_track"] += 1
+    stats["n_segments"] = len(segments)
+    logger.info("nuScenes ingest: %s", stats)
     return segments, stats
 
 
-def _collect_scene_instances(
-    nusc: Any, scene: dict[str, Any]
-) -> dict[str, tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]]:  # pragma: no cover
-    """Walk the sample chain of a scene and collect per-instance (t, x, y, yaw)."""
-    collected: dict[str, list[tuple[float, float, float, float]]] = {}
-    sample_token: str = scene["first_sample_token"]
-    while sample_token != "":
-        sample = nusc.get("sample", sample_token)
-        ts = sample["timestamp"] / 1e6
-        for ann_token in sample["anns"]:
-            ann = nusc.get("sample_annotation", ann_token)
-            yaw = _quat_to_yaw(ann["rotation"])
-            collected.setdefault(ann["instance_token"], []).append(
-                (ts, float(ann["translation"][0]), float(ann["translation"][1]), yaw)
-            )
-        sample_token = sample["next"]
-    out: dict[str, tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]] = {}
-    for token, rows in collected.items():
-        rows.sort(key=lambda r: r[0])
-        arr = np.asarray(rows, dtype=np.float64)
-        out[token] = (arr[:, 0], arr[:, 1], arr[:, 2], arr[:, 3])
-    return out
-
-
-def _scene_origin(nusc: Any, scene: dict[str, Any]) -> np.ndarray:  # pragma: no cover
-    sample = nusc.get("sample", scene["first_sample_token"])
-    ego = nusc.get("ego_pose", sample["ego_pose_token"])
-    return np.asarray(ego["translation"][:2], dtype=np.float64)
-
-
-def _quat_to_yaw(rotation: dict[str, float]) -> float:  # pragma: no cover
-    w, x, y, z = rotation["w"], rotation["x"], rotation["y"], rotation["z"]
+def _quat_to_yaw(rotation: Sequence[float]) -> float:
+    w, x, y, z = rotation
     return math.atan2(2.0 * (w * z + x * y), 1.0 - 2.0 * (y * y + z * z))
 
 
-def _split_runs(
-    t: np.ndarray, x: np.ndarray, y: np.ndarray, heading: np.ndarray, max_gap_s: float = 1.0
-) -> list[tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]]:  # pragma: no cover
-    """Split an observation track at gaps larger than ``max_gap_s`` seconds."""
-    if t.size < 2:
-        return []
-    split_idx = np.flatnonzero(np.diff(t) > max_gap_s) + 1
-    runs = []
-    for start, stop in zip(np.r_[0, split_idx], np.r_[split_idx, t.size], strict=True):
-        if stop - start >= 2:
-            runs.append(
-                (
-                    t[start:stop].copy(),
-                    x[start:stop].copy(),
-                    y[start:stop].copy(),
-                    heading[start:stop].copy(),
-                )
-            )
-    return runs
+def _split_runs(obs: np.ndarray, max_gap_s: float = 1.0) -> list[np.ndarray]:
+    """Split (t, x, y, heading) rows at gaps longer than ``max_gap_s`` seconds."""
+    return np.split(obs, np.flatnonzero(np.diff(obs[:, 0]) > max_gap_s) + 1)
 
 
-def _resample(
-    t_obs: np.ndarray, values: np.ndarray, t_grid: np.ndarray
-) -> np.ndarray:  # pragma: no cover
-    """Linear resample + light 5-tap smoothing to remove keyframe artifacts."""
-    interp = np.interp(t_grid, t_obs, values)
-    return cast("np.ndarray", uniform_filter1d(interp, size=5, mode="nearest"))
+def _label_windows(run: np.ndarray) -> list[np.ndarray]:
+    """Cut a run of labels into windows that each span at least ``WINDOW_S``."""
+    windows: list[np.ndarray] = []
+    start = 0
+    while True:
+        t = run[:, 0] - run[start, 0]
+        stop = int(np.searchsorted(t, WINDOW_S - 1e-3))
+        if stop >= len(run):
+            return windows
+        windows.append(run[start : stop + 1])
+        start = int(np.searchsorted(t, WINDOW_S * (1.0 - OVERLAP) - 0.05))
 
 
-def _derive_kinematics(
-    x: np.ndarray, y: np.ndarray, heading: np.ndarray
-) -> tuple[np.ndarray, np.ndarray]:  # pragma: no cover
-    dt = 1.0 / FS_HZ
-    speed = np.hypot(np.gradient(x, dt), np.gradient(y, dt))
-    yaw_rate = np.gradient(heading, dt)
-    return speed, yaw_rate
+def record_track(
+    t_obs: np.ndarray, x: np.ndarray, y: np.ndarray, heading: np.ndarray
+) -> tuple[np.ndarray, ...]:
+    """Turn sparse labels into 10 Hz (t, x, y, heading, speed, yaw_rate) channels.
+
+    Linear interpolation, a 5-sample moving average, then differentiation. The
+    ends are extended in a straight line so the average does not flatten them.
+    """
+    pad = 2
+    n = int(round(FS_HZ * WINDOW_S)) + 1
+    grid = np.arange(n) / FS_HZ
+    smooth = []
+    for values in (x, y, np.unwrap(heading)):
+        v = np.interp(grid, t_obs, values)
+        steps = np.arange(1, pad + 1)
+        v = np.concatenate((v[0] - (v[1] - v[0]) * steps[::-1], v, v[-1] + (v[-1] - v[-2]) * steps))
+        smooth.append(np.convolve(v, np.full(2 * pad + 1, 1.0 / (2 * pad + 1)), mode="valid"))
+    x_s, y_s, h_s = smooth
+    speed = np.hypot(np.gradient(x_s, 1.0 / FS_HZ), np.gradient(y_s, 1.0 / FS_HZ))
+    return grid, x_s, y_s, h_s, speed, np.gradient(h_s, 1.0 / FS_HZ)
+
+
+def _segment_from_labels(window: np.ndarray, scene_id: str, agent_token: str) -> RawSegment:
+    t_obs, x, y, heading = window.T
+    t_obs = t_obs - t_obs[0]
+    # Start at the origin: map coordinates say nothing about realism.
+    x, y = x - x[0], y - y[0]
+    distance = np.concatenate(([0.0], np.cumsum(np.hypot(np.diff(x), np.diff(y)))))
+    basis = np.column_stack((t_obs, 0.5 * t_obs**2))
+    speed0, accel = np.linalg.lstsq(basis, distance, rcond=None)[0]
+    fit = TrackFit(t_obs, x, y, float(heading[0]), max(float(speed0), 0.0), float(accel))
+    return RawSegment(scene_id, agent_token, *record_track(t_obs, x, y, heading), fit=fit)
 
 
 # ---------------------------------------------------------------------------

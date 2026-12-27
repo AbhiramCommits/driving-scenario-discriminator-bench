@@ -90,45 +90,17 @@ def test_benchmark_sweep_quick(tmp_path: Path):
     assert (tmp_path / "figures").is_dir()
 
 
-def test_write_readme_render_roundtrip(tmp_path: Path):
-    # Placeholder rendering must fill every token and produce the tables.
-    from experiments.write_readme import build_replacements, render
+def test_summary_tables_cover_every_cell():
+    from experiments.summarize import summary
 
+    base = {"model": "cnn", "knob_noise": "mid", "knob_latency": 2, "knob_bias": 0.0, "n": 40}
+    scores = {"auc": 0.8, "ci_low": 0.75, "ci_high": 0.85, "ece": 0.05, "ece_after_isotonic": 0.02}
     rows = [
-        {
-            "scope": "overall",
-            "model": "cnn",
-            "knob_noise": "mid",
-            "knob_latency": 2,
-            "knob_bias": 0.0,
-            "auc": 0.8,
-            "ci_low": 0.75,
-            "ci_high": 0.85,
-            "ece": 0.05,
-            "ece_after_isotonic": 0.02,
-        },
-        {
-            "scope": "slice",
-            "model": "cnn",
-            "knob_noise": "mid",
-            "knob_latency": 2,
-            "knob_bias": 0.0,
-            "slice_name": "maneuver:cut_in",
-            "auc": 0.9,
-            "ci_low": 0.8,
-            "ci_high": 0.95,
-        },
+        {**base, **scores, "simulator": "fitted", "scope": "overall", "slice_name": None},
+        {**base, **scores, "simulator": "replay", "scope": "overall", "slice_name": None},
+        {**base, **scores, "simulator": "fitted", "scope": "slice", "slice_name": "maneuver:merge"},
     ]
-    throughput = {
-        "rollouts_per_sec_n_threads_1": 100.0,
-        "rollouts_per_sec_n_threads_8": 400.0,
-        "speedup_8_vs_1": 4.0,
-    }
-    template = (
-        "AUC:\n{{AUC_TABLE}}\n{{ECE_TABLE}}\n{{SLICE_TABLE}}\n"
-        "{{KNOB_TABLE}}\n{{KNOB_WORST}}\n{{MANEUVER_HARDEST}}\n"
-        "{{POWER_MIN_N}}\n{{TPUT_TABLE}}\n{{TPUT_SPEEDUP}}\n"
-    )
-    out = render(template, build_replacements(rows, throughput))
-    assert "cnn" in out and "cut_in" in out
-    assert "{{" not in out
+    text = summary(rows)
+    assert "| fitted | mid | 2 | 0.0 |  | 0.800 (0.750-0.850) |  |" in text
+    assert "| replay | mid | 2 | 0.0 |  | 0.800 (0.750-0.850) |  |" in text
+    assert "| merge | 40 |" in text

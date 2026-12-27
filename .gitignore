@@ -15,4 +15,5 @@ htmlcov/
 .DS_Store
 artifacts/*
 !artifacts/baseline.json
-experiments/runs/
+out/
+nuscenes/

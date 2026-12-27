@@ -1,25 +1,20 @@
 # Performance notes
 
-All measurements below are reproducible with committed scripts (this machine:
-macOS arm64, Python 3.13, CMake Release build). Absolute numbers are
-machine-dependent; ratios are the meaningful quantities.
+Rollout throughput was measured on a 4-CPU GitHub Actions runner. The profile in
+"Where the time goes" was taken earlier on an 8-core Apple laptop.
 
 ## batch_rollout throughput
 
-Measured two ways, both committed:
-
 ```sh
-python -m experiments.benchmark_throughput     # -> experiments/throughput.json
-pytest benchmarks --benchmark-only             # pytest-benchmark, 512 rollouts x horizon 60
+python -m experiments.benchmark_throughput
+pytest benchmarks --benchmark-only
 ```
 
-| measurement | 1 thread | 8 threads | speedup |
+| measurement | 1 thread | 4 threads | speedup |
 | --- | --- | --- | --- |
-| `benchmark_throughput` (256 rollouts, median of 3) | 10.6k rollouts/s | 39.5k rollouts/s | 3.71x |
-| pytest-benchmark (512 rollouts, noisy configs, latency=2) | 8.1k rollouts/s | 27.5k rollouts/s | 3.4x |
+| 256 rollouts of 60 steps, median of 3 | 8.7k rollouts/s | 16.8k rollouts/s | 1.92x |
 
-The `experiments/throughput.json` numbers are the ones quoted in the README;
-`make reproduce` regenerates them.
+The numbers are in `results/synthetic/throughput.json`.
 
 ## Where the time goes
 
@@ -55,13 +50,10 @@ If per-step compute were ever optimized to the point that writes dominate
 (~10x faster than today), the SoA change should be revisited with the
 same benchmark before/after.
 
-## CUDA note
+## GPU
 
-No GPU is available on the development machine
-(`torch.cuda.is_available() == False`), so only CPU numbers are documented
-here. The temporal trainer already selects CUDA when present and enables AMP
-with a `GradScaler` (see `dsdbench/models/temporal.py:fit`). To record
-GPU-vs-CPU batch inference timings, run on a CUDA host:
+I only have CPU numbers. The trainer uses CUDA when it is there. To time batch
+inference on a GPU host:
 
 ```sh
 python - << 'EOF'

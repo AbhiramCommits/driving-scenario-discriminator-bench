@@ -8,7 +8,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         build-essential cmake ninja-build && \
     rm -rf /var/lib/apt/lists/*
 WORKDIR /repo
-COPY pyproject.toml README.md README.template.md Makefile .coveragerc ./
+COPY pyproject.toml README.md Makefile .coveragerc ./
 COPY dsdbench dsdbench
 COPY src src
 RUN pip install --no-cache-dir --upgrade pip && \
@@ -27,5 +27,5 @@ COPY experiments experiments
 COPY scripts scripts
 COPY artifacts artifacts
 COPY Makefile ./
-COPY README.md README.template.md ./
+COPY README.md ./
 CMD ["make", "reproduce-quick"]
